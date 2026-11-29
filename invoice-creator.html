@@ -292,11 +292,12 @@
         <div><label>Method</label>
           <select id="pay-method">
             <option>Zelle</option><option>Venmo</option><option>CashApp</option>
-            <option>PayPal</option><option>Card</option><option>Check</option><option>Cash</option>
+            <option>PayPal</option><option>Card</option><option>ACH / Bank Transfer</option><option>Check</option><option>Cash</option>
           </select>
         </div>
       </div>
-      <button class="btn small" onclick="addPayment()" style="margin-top:8px">+ Add Payment</button>
+      <div class="btn-row" style="margin-top:8px"><button class="btn small" onclick="fillPaymentBalance()">Fill Balance</button><button class="btn small" onclick="addPayment()">+ Add Payment</button></div>
+      <div class="hint">Enter an amount and method, then tap Add Payment or Save. Save will record any amount still entered above.</div>
 
       <div class="balance-box">
         <div id="invoice-total" class="hint" style="margin:0 0 6px">Invoice Total: $0.00</div>
@@ -421,6 +422,7 @@ let invoiceDates = [];
 let dateCounter = 0;
 let lineItems = [];
 let payments = [];
+let paymentEditRevision = 0;
 let priceOption = { onlinePriceEnabled:false, cashDiscountApplied:false };
 const savedSignature = DEFAULT_SIGNATURE;
 
@@ -610,6 +612,7 @@ function clearForm() {
   events = [{ ...blankEvent(), dateId: invoiceDates[0].id }];
   lineItems = [];
   payments = [];
+  paymentEditRevision = 0;
   priceOption = { onlinePriceEnabled:false, cashDiscountApplied:false };
   document.getElementById('f-online-price').checked = false;
   ['f-name','f-email','f-phone'].forEach(id => document.getElementById(id).value = '');
@@ -651,6 +654,8 @@ function editInvoice(id) {
   }
   restoreInvoiceDates(inv);
   payments = inv.payments ? JSON.parse(JSON.stringify(inv.payments)) : [];
+  paymentEditRevision = 0;
+  const revisionAtLoad = paymentEditRevision;
   priceOption = { onlinePriceEnabled:false, cashDiscountApplied:false, ...(inv.priceOption || {}) };
   document.getElementById('f-online-price').checked = priceOption.onlinePriceEnabled;
   document.getElementById('delete-btn').style.display = 'block';
@@ -665,7 +670,11 @@ function editInvoice(id) {
       if (currentId !== id || activeProfile !== invoiceProfile(updated)) return;
       const index = invoices.findIndex(item => item.id === id);
       if (index >= 0) invoices[index] = updated;
-      payments = JSON.parse(JSON.stringify(updated.payments || []));
+      const hubSources = ['payment_hub', 'business_payment_hub'];
+      payments = paymentEditRevision === revisionAtLoad
+        ? JSON.parse(JSON.stringify(updated.payments || []))
+        : payments.filter(payment => !hubSources.includes(payment.source))
+          .concat(JSON.parse(JSON.stringify((updated.payments || []).filter(payment => hubSources.includes(payment.source)))));
       renderPayments();
       updateBalance();
       renderHistory();
@@ -901,15 +910,22 @@ function renderLineItems() {
 function addPayment() {
   const amt = parseFloat(document.getElementById('pay-amt').value);
   const method = document.getElementById('pay-method').value;
-  if (!amt || amt <= 0) { alert('Enter a payment amount first.'); return; }
+  if (!Number.isFinite(amt) || amt <= 0) { alert('Enter a payment amount first.'); return false; }
   payments.push({date: todayLocal(), amount: amt, method});
+  paymentEditRevision++;
   document.getElementById('pay-amt').value = '';
   renderPayments();
   updateBalance();
+  return true;
+}
+function fillPaymentBalance() {
+  const due = Math.max(0, invoiceTotal({events, lineItems, priceOption}) - paymentsTotal(payments));
+  document.getElementById('pay-amt').value = due.toFixed(2);
 }
 function removePayment(idx) {
   if (['payment_hub','business_payment_hub'].includes(payments[idx]?.source)) return;
   payments.splice(idx,1);
+  paymentEditRevision++;
   renderPayments();
   updateBalance();
 }
@@ -1017,6 +1033,7 @@ function collectFormData() {
 }
 
 async function saveInvoiceCore() {
+  if (document.getElementById('pay-amt').value.trim() && !addPayment()) throw new Error('Invalid payment amount');
   const data = collectFormData();
   currentId = data.id;
     try {
@@ -1048,8 +1065,11 @@ async function saveInvoiceCore() {
 }
 
 async function saveInvoice() {
-  await saveInvoiceCore();
-  showView('history');
+  try {
+    if (await saveInvoiceCore()) showView('history');
+  } catch (error) {
+    if (error.message !== 'Invalid payment amount') alert('Could not save the invoice. Please try again.');
+  }
 }
 
 function invoiceDateIds(inv) {
