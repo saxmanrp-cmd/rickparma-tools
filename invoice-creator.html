@@ -248,6 +248,10 @@
 
     <section class="card">
       <h2>Client Info</h2>
+      <button class="btn small" type="button" id="previous-client-button" onclick="showPreviousClients()">Use Previous Client</button>
+      <select id="previous-client-select" aria-label="Choose a previous client" onchange="usePreviousClient(this.value)" style="display:none;margin-top:10px">
+        <option value="">Choose a client…</option>
+      </select>
       <label>Client Name</label>
       <input id="f-name" type="text">
       <div class="row2">
@@ -605,6 +609,44 @@ function paymentsTotal(pmts) { return (pmts||[]).reduce((s,p)=>s+(parseFloat(p.a
 
 function esc(s) { return (s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
+function showPreviousClients() {
+  const picker = document.getElementById('previous-client-select');
+  picker.style.display = 'block';
+  picker.focus();
+}
+
+function renderPreviousClients() {
+  const picker = document.getElementById('previous-client-select');
+  picker.innerHTML = '<option value="">Choose a client…</option>';
+  picker.style.display = 'none';
+  const seen = new Set();
+  [...visibleInvoices()].reverse().forEach(inv => {
+    const name = String(inv.clientName || '').trim();
+    if (!name) return;
+    const email = String(inv.clientEmail || '').trim();
+    const phone = String(inv.clientPhone || '').trim();
+    const key = email ? 'email:' + email.toLowerCase()
+      : phone ? 'phone:' + phone.replace(/\D/g, '')
+      : 'name:' + name.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    const option = document.createElement('option');
+    option.value = inv.id;
+    option.textContent = name + (email ? ' · ' + email : phone ? ' · ' + phone : '');
+    picker.appendChild(option);
+  });
+  document.getElementById('previous-client-button').style.display = seen.size ? '' : 'none';
+}
+
+function usePreviousClient(id) {
+  if (!id) return;
+  const inv = visibleInvoices().find(item => item.id === id);
+  if (!inv) return;
+  document.getElementById('f-name').value = inv.clientName || '';
+  document.getElementById('f-email').value = inv.clientEmail || '';
+  document.getElementById('f-phone').value = inv.clientPhone || '';
+}
+
 function clearForm() {
   currentId = null;
   currentInvoiceNumber = null;
@@ -616,6 +658,7 @@ function clearForm() {
   priceOption = { onlinePriceEnabled:false, cashDiscountApplied:false };
   document.getElementById('f-online-price').checked = false;
   ['f-name','f-email','f-phone'].forEach(id => document.getElementById(id).value = '');
+  renderPreviousClients();
   document.getElementById('delete-btn').style.display = 'none';
   renderInvoiceDates();
   renderEvents();
