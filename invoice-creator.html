@@ -645,6 +645,14 @@ function usePreviousClient(id) {
   document.getElementById('f-name').value = inv.clientName || '';
   document.getElementById('f-email').value = inv.clientEmail || '';
   document.getElementById('f-phone').value = inv.clientPhone || '';
+  // Carry over the previous venue and address, while keeping this invoice's
+  // selected dates, time, description, and price independent.
+  const previousLocation = (inv.events && inv.events[0]) || inv;
+  if (events.length) {
+    ['venueName','addrStreet','addrUnit','addrCity','addrState','addrZip','clientAddress']
+      .forEach(field => { events[0][field] = previousLocation[field] || inv[field] || ''; });
+    renderEvents();
+  }
 }
 
 function clearForm() {
