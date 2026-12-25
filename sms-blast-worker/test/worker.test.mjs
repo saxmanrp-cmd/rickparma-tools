@@ -63,9 +63,9 @@ test('AI draft fetches the selected event server-side and uses the Responses API
     if (String(url).includes('googleapis.com')) return Response.json(calendarPayload());
     if (String(url).includes('api.openai.com')) {
       const body = JSON.parse(options.body);
-      assert.equal(body.model, 'gpt-5-mini');
+      assert.equal(body.model, 'gpt-6-luna');
       assert.equal(body.store, false);
-      assert.deepEqual(body.reasoning, { effort: 'minimal' });
+      assert.deepEqual(body.reasoning, { effort: 'none' });
       assert.deepEqual(body.text, { verbosity: 'low' });
       assert.equal(body.max_output_tokens, 2000);
       assert.match(body.input, /The Smith Center/);
