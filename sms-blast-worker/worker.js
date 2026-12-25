@@ -173,9 +173,9 @@ async function writeBlastWithAI(env, prompt, event) {
       "Content-Type": "application/json"
     },
     body: JSON.stringify({
-      model: "gpt-5-mini",
+      model: env.OPENAI_WRITER_MODEL || "gpt-6-luna",
       store: false,
-      reasoning: { effort: "minimal" },
+      reasoning: { effort: "none" },
       text: { verbosity: "low" },
       max_output_tokens: 2e3,
       instructions: "Write one ready-to-send SMS blast in Rick Parma's friendly first-person voice. Return only the message, with no label, quotation marks, or commentary. Use only facts supplied in the request. Never invent a venue, date, time, price, link, booking detail, or offer. Keep it concise, usually under 320 characters. Plain text only: no emoji, smart quotes, or em dashes. You may use {{first_name}} when it feels natural. Include a clear call to action. If a calendar event is supplied, accurately promote that show. If no event is supplied, follow the custom request.",
