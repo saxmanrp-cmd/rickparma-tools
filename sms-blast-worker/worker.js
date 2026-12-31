@@ -22,6 +22,18 @@ function normalizePhone(raw) {
   return null;
 }
 __name(normalizePhone, "normalizePhone");
+function resolveBlastRecipients(subscribers, selection) {
+  const tags = Array.isArray(selection.tags) ? selection.tags : [];
+  const active = subscribers.filter((s) => s.status === "active");
+  const base = selection.allSubscribers === true ? active : active.filter((s) => tags.length && (s.tags || []).some((t) => tags.includes(t)));
+  const seen = new Set();
+  return [...base, ...(Array.isArray(selection.extraNumbers) ? selection.extraNumbers.map((phone) => ({ phone, name: "", tags: [] })) : [])].filter((item) => {
+    const phone = normalizePhone(item.phone);
+    if (!phone || seen.has(phone)) return false;
+    seen.add(phone);
+    return true;
+  }).map((item) => ({ ...item, phone: normalizePhone(item.phone) }));
+}
 function applyMergeTags(message, name) {
   const firstName = (name || "").trim().split(/\s+/)[0] || "there";
   return (message || "").replace(/\{\{\s*first_name\s*\}\}/gi, firstName).replace(/\{\{\s*name\s*\}\}/gi, name || "there");
@@ -284,11 +296,12 @@ async function runDueScheduledBlasts(env) {
     if (!item.nextRun || new Date(item.nextRun) > now) continue;
     changed = true;
     const subscribers = await getSubscribers(env);
-    const active = subscribers.filter((s) => s.status === "active");
-    const base = Array.isArray(item.tags) && item.tags.length ? active.filter((s) => (s.tags || []).some((t) => item.tags.includes(t))) : active;
-    const basePhones = new Set(base.map((s) => s.phone));
-    const extras = (Array.isArray(item.extraNumbers) ? item.extraNumbers : []).filter((n) => !basePhones.has(n)).map((n) => ({ phone: n, name: "", tags: [] }));
-    const recipients = [...base, ...extras];
+    const recipients = resolveBlastRecipients(subscribers, item);
+    if (!recipients.length) {
+      item.status = "failed";
+      item.error = "No recipients match the selection.";
+      continue;
+    }
     let sentCount = 0;
     let failedCount = 0;
     for (const r of recipients) {
@@ -439,11 +452,7 @@ var worker_default = {
     if (path === "/api/send" && request.method === "POST") {
       const { message, tags, extraNumbers, mediaUrl, offset, blastId, segmentLabel } = body;
       const subscribers = await getSubscribers(env);
-      const active = subscribers.filter((s) => s.status === "active");
-      const base = Array.isArray(tags) && tags.length ? active.filter((s) => (s.tags || []).some((t) => tags.includes(t))) : [];
-      const basePhones = new Set(base.map((s) => s.phone));
-      const extras = (Array.isArray(extraNumbers) ? extraNumbers : []).filter((n) => !basePhones.has(n)).map((n) => ({ phone: n, name: "", tags: [] }));
-      const recipients = base.concat(extras);
+      const recipients = resolveBlastRecipients(subscribers, body);
       const total = recipients.length;
       if (total === 0) return json({ error: "No recipients match the current selection." }, 400);
       const BATCH = 15;
@@ -606,6 +615,7 @@ var worker_default = {
     }
     if (path === "/api/scheduled" && request.method === "POST") {
       const { message, tags, extraNumbers, mediaUrl, segmentLabel, sendAt, recurrence } = body;
+      if (!resolveBlastRecipients(await getSubscribers(env), body).length) return json({ error: "No recipients match the current selection." }, 400);
       if (!message || typeof message !== "string") {
         return json({ error: "Message is required." }, 400);
       }
@@ -626,6 +636,7 @@ var worker_default = {
         id: "sc_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
         message,
         tags: Array.isArray(tags) ? tags : [],
+        allSubscribers: body.allSubscribers === true,
         extraNumbers: Array.isArray(extraNumbers) ? extraNumbers : [],
         mediaUrl: mediaUrl || null,
         segmentLabel: segmentLabel || null,
@@ -644,6 +655,9 @@ var worker_default = {
       const scheduledList = await getKV(env, "scheduled_blasts", []);
       const entry = scheduledList.find((e) => e.id === id);
       if (!entry) return json({ error: "Scheduled blast not found." }, 404);
+      const selection = { ...entry, ...body };
+      if (!resolveBlastRecipients(await getSubscribers(env), selection).length) return json({ error: "No recipients match the current selection." }, 400);
+      if (typeof body.allSubscribers === "boolean") entry.allSubscribers = body.allSubscribers;
       if (typeof message === "string") entry.message = message;
       if (Array.isArray(tags)) entry.tags = tags;
       if (Array.isArray(extraNumbers)) entry.extraNumbers = extraNumbers;
