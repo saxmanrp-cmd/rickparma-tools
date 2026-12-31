@@ -3,6 +3,49 @@ import test from 'node:test';
 
 import worker from '../worker.js';
 
+test('immediate and scheduled deliveries use the same explicit recipients', async () => {
+  const subscribers = [
+    { phone: '+17025550101', name: 'A', tags: ['Nevada'], status: 'active' },
+    { phone: '+17025550102', name: 'B', tags: ['California'], status: 'active' },
+    { phone: '+17025550103', name: 'C', tags: ['Nevada'], status: 'stopped' },
+  ];
+  const cases = [
+    [{ tags: [], extraNumbers: ['7025550104'] }, ['+17025550104']],
+    [{ tags: ['Nevada'], extraNumbers: ['7025550101', '7025550104', '7025550104'] }, ['+17025550101', '+17025550104']],
+    [{ allSubscribers: true, tags: [], extraNumbers: [] }, ['+17025550101', '+17025550102']],
+    [{ tags: [], extraNumbers: [] }, []],
+  ];
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const [selection, expected] of cases) {
+      const store = new Map([['subscribers', JSON.stringify({ subscribers })]]);
+      const environment = { ...env(), TWILIO_ACCOUNT_SID: 'test', TWILIO_AUTH_TOKEN: 'test', TWILIO_FROM_NUMBER: '+17025550000', SUBSCRIBERS_KV: {
+        async get(key) { return store.get(key) ?? null; },
+        async put(key, value) { store.set(key, value); },
+      } };
+      const deliveries = [];
+      globalThis.fetch = async (url, options) => {
+        assert.match(String(url), /^https:\/\/api\.twilio\.com\//);
+        deliveries.push(new URLSearchParams(options.body).get('To'));
+        return Response.json({ sid: 'mock' });
+      };
+      const post = (path, body) => worker.fetch(new Request(`https://sms-blast.test${path}`, {
+        method: 'POST', headers: { ...adminHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      }), environment, {});
+      const immediate = await post('/api/send', { ...selection, message: 'test', blastId: 'test' });
+      assert.equal(immediate.status, expected.length ? 200 : 400);
+      assert.deepEqual(deliveries, expected);
+      deliveries.length = 0;
+      const scheduled = await post('/api/scheduled', { ...selection, message: 'test', sendAt: '2020-01-01T00:00:00Z' });
+      assert.equal(scheduled.status, expected.length ? 200 : 400);
+      let scheduledWork;
+      await worker.scheduled({}, environment, { waitUntil(promise) { scheduledWork = promise; } });
+      await scheduledWork;
+      assert.deepEqual(deliveries, expected);
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 const adminHeaders = { 'X-Admin-Token': 'test-admin' };
 
 function env() {
@@ -125,7 +168,7 @@ test('public calendar falls back to the Google ICS feed', async () => {
   globalThis.fetch = async url => {
     if (String(url).includes('googleapis.com')) return new Response('blocked', { status: 403 });
     assert.match(String(url), /calendar\.google\.com\/calendar\/ical/);
-    return new Response('BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:show-2\nSUMMARY:Easys Cocktail Lounge\nLOCATION:Las Vegas\nDTSTART:20261113T200000\nDTEND:20261113T230000\nEND:VEVENT\nEND:VCALENDAR', { headers: { 'Content-Type': 'text/calendar' } });
+    return new Response('BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:show-2\nSUMMARY:Easys Cocktail Lounge\nLOCATION:Las Vegas\nDTSTART:20991113T200000\nDTEND:20991113T230000\nEND:VEVENT\nEND:VCALENDAR', { headers: { 'Content-Type': 'text/calendar' } });
   };
   try {
     const response = await worker.fetch(new Request('https://sms-blast.test/api/ai-writer/calendar'), env(), {});

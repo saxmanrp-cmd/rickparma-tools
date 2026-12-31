@@ -468,6 +468,7 @@
         <button class="btn btn-secondary" id="toSummaryBtn" style="text-align:left;">Select recipients ▾</button>
         <div id="recipientPicker" class="hidden" style="margin-top:10px; margin-bottom:6px; border:1px solid var(--border); border-radius:8px; padding:12px;">
           <label style="display:block; margin-bottom:8px;">Categories</label>
+          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="allSubscribersCheck" style="width:auto; margin:0;"> All active subscribers</label>
           <div id="tagCheckList" style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;"></div>
 
           <div style="margin-top:12px; border-top:1px solid var(--border); padding-top:12px;">
@@ -1480,6 +1481,13 @@ async function loadBalance() { const wrap = document.getElementById('balanceWrap
 
 
   let selectedTags = [];
+  let allSubscribers = false;
+  const allSubscribersCheck = document.getElementById('allSubscribersCheck');
+  allSubscribersCheck.addEventListener('change', () => {
+    allSubscribers = allSubscribersCheck.checked;
+    updateRecipientSummary();
+    updateStatsLine();
+  });
 let editingScheduledId = null;
   let manualNumbers = []; // ad-hoc numbers for this blast only, not saved as subscribers
 
@@ -1547,19 +1555,25 @@ let editingScheduledId = null;
 
   function currentRecipients() {
     const active = subscribers.filter(s => s.status === 'active');
-    const base = selectedTags.length > 0
+    const base = allSubscribers ? active : selectedTags.length > 0
       ? active.filter(s => (s.tags || []).some(t => selectedTags.includes(t)))
       : [];
-    const basePhones = new Set(base.map(s => s.phone));
-    const extras = manualNumbers.filter(n => !basePhones.has(n)).map(n => ({ phone: n, name: '', tags: [] }));
-    return base.concat(extras);
+    const seen = new Set();
+    return base.concat(manualNumbers.map(n => ({ phone: n, name: '', tags: [] }))).filter(s => {
+      const phone = normalizePhoneClient(s.phone);
+      if (!phone || seen.has(phone)) return false;
+      seen.add(phone);
+      return true;
+    });
   }
 
   function updateRecipientSummary() {
     const recipients = currentRecipients();
     recipientCountPill.textContent = `${recipients.length} recipients`;
     let label;
-    if (selectedTags.length === 0) {
+    if (allSubscribers) {
+      label = 'All active subscribers' + (manualNumbers.length ? ` + ${manualNumbers.length} manual` : '');
+    } else if (selectedTags.length === 0) {
       label = manualNumbers.length > 0 ? 'Manual numbers only' : 'Select recipients';
     } else {
       label = selectedTags.join(', ');
@@ -1811,6 +1825,7 @@ blastPhoto.addEventListener('change', updateStatsLine);
           body: JSON.stringify({
             message,
             tags: requestTags,
+            allSubscribers,
             extraNumbers: requestExtras,
             mediaUrl: blastMediaUrl,
             offset,
@@ -1893,6 +1908,7 @@ blastPhoto.addEventListener('change', updateStatsLine);
     const payload = {
       message,
       tags: selectedTags,
+      allSubscribers,
       extraNumbers: manualNumbers,
       mediaUrl: blastMediaUrl,
       segmentLabel,
@@ -1942,6 +1958,8 @@ function startEditingScheduled(item) {
   editingScheduledId = item.id;
   blastMessage.value = item.message || '';
   selectedTags = Array.isArray(item.tags) ? item.tags.slice() : [];
+  allSubscribers = item.allSubscribers === true;
+  allSubscribersCheck.checked = allSubscribers;
   manualNumbers = Array.isArray(item.extraNumbers) ? item.extraNumbers.slice() : [];
   renderManualNumbers();
   renderTagCheckList();
@@ -1998,6 +2016,8 @@ cancelEditScheduleBtn.addEventListener('click', () => {
   manualNumbers = [];
   renderManualNumbers();
   selectedTags = [];
+  allSubscribers = false;
+  allSubscribersCheck.checked = false;
   blastMediaUrl = null;
   blastPhoto.value = '';
   blastPhotoPreviewWrap.classList.add('hidden');
